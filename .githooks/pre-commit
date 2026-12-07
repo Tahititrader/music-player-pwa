@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Contrôle avant commit. Activé par : git config core.hooksPath .githooks
+# (le hook SessionStart le fait à chaque session). Contourner : git commit --no-verify (à éviter).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# Commun aux quatre dépôts : refuse un commit qui ajoute une clé ou un fichier .env.
+staged_files=$(git diff --cached --name-only --diff-filter=ACM)
+if echo "$staged_files" | grep -Eq '(^|/)\.env($|\.local$|\.production$)'; then
+  echo "pre-commit: un fichier .env est indexé. Retire-le (git rm --cached) : les clés n'entrent jamais dans le dépôt." >&2
+  exit 1
+fi
+added=$(git diff --cached -U0 --diff-filter=ACM | grep '^+' | grep -v '^+++' || true)
+pattern='(sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-)?[A-Za-z0-9]{32,}|gsk_[A-Za-z0-9]{40,}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[bpa]-[0-9A-Za-z-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)'
+if echo "$added" | grep -Eq "$pattern"; then
+  echo "pre-commit: une ligne ajoutée ressemble à une clé d'API ou une clé privée :" >&2
+  echo "$added" | grep -Eo "$pattern" | sed -E 's/(.{8}).*/\1…/' >&2
+  echo "Mets-la dans les secrets de l'environnement, jamais dans le code." >&2
+  exit 1
+fi
+
+# Application statique sans build : syntaxe du service worker, du manifeste et des scripts de la page.
+if echo "$staged_files" | grep -qx 'sw.js'; then
+  node --check sw.js
+fi
+if echo "$staged_files" | grep -qx 'manifest.webmanifest'; then
+  node -e 'JSON.parse(require("fs").readFileSync("manifest.webmanifest", "utf8"))'
+fi
+if echo "$staged_files" | grep -qx 'index.html'; then
+  node -e '
+    const html = require("fs").readFileSync("index.html", "utf8");
+    const blocks = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    blocks.forEach((code, i) => {
+      try { new Function(code); } catch (e) { console.error(`index.html, script ${i + 1}: ${e.message}`); process.exit(1); }
+    });
+  '
+fi
+
+echo "pre-commit: OK"

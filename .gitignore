@@ -1,0 +1,4 @@
+
+# reanimate : preuves de clonage d animations et dependances de ses scripts
+.reanimate/
+.claude/skills/reanimate/scripts/node_modules/
